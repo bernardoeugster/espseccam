@@ -1,0 +1,45 @@
+# Secrets
+secrets.h
+**/secrets.h
+.env
+*.env
+
+# Arduino / build artifacts
+*.bin
+*.elf
+*.hex
+*.map
+*.uf2
+build/
+.cache/
+
+# FreeCAD backup files
+*.FCBak
+
+# IDE
+.vscode/
+.idea/
+
+# LaTeX build files
+*.aux
+*.log
+*.out
+*.toc
+*.synctex.gz
+*.fls
+*.fdb_latexmk
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Temporary files
+*.tmp
+*.bak
+
+# Local non-public archive
+_local_archive/
+
+# Editor swap files
+*.kate-swp
+.*.kate-swp
