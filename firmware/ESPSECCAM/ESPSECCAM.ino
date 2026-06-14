@@ -15,12 +15,11 @@
 
 // ======================================================
 // Telegram bot token
-//
-// Public repo version: keep the placeholder below.
-// Before flashing, replace it locally with your own bot token.
-// Never commit a real Telegram token.
+// Public repository version uses a placeholder.
+// Insert the real token locally before flashing.
+// Never commit a real Telegram bot token.
 // ======================================================
-const char* TELEGRAM_BOT_TOKEN = "PASTE_YOUR_TELEGRAM_BOT_TOKEN_HERE";
+const char* TELEGRAM_BOT_TOKEN = "THIS_IS_YOUR_TELEGRAM_TOKEN";
 
 // ======================================================
 // Wi-Fi setup portal
@@ -28,12 +27,12 @@ const char* TELEGRAM_BOT_TOKEN = "PASTE_YOUR_TELEGRAM_BOT_TOKEN_HERE";
 const char* WIFI_SETUP_AP_NAME = "ESPSECCAM-Setup";
 
 // Must be at least 8 characters.
+// Public repository version uses a placeholder.
 // Change this locally before real use.
-const char* WIFI_SETUP_AP_PASSWORD = "CHANGE_ME_SETUP_AP_PASSWORD";
+const char* WIFI_SETUP_AP_PASSWORD = "CHANGE_THIS_PASSWORD";
 
 // ======================================================
 // Time zone
-//
 // Zurich / CET-CEST.
 // ======================================================
 const char* TZ_INFO = "CET-1CEST,M3.5.0/2,M10.5.0/3";
@@ -46,7 +45,6 @@ const char* NTP_2 = "time.nist.gov";
 
 // ======================================================
 // Default location for sunrise/sunset flash control
-//
 // The stored value is loaded from Preferences. It can be
 // changed through the setup portal or via Telegram.
 // Default: Zurich, Switzerland.
@@ -54,8 +52,8 @@ const char* NTP_2 = "time.nist.gov";
 const double DEFAULT_LOCATION_LATITUDE = 47.3769;
 const double DEFAULT_LOCATION_LONGITUDE = 8.5417;
 
-// Safety margins for AUTO flash.
-// Usable daylight is treated as: sunrise + margin to sunset - margin.
+// AUTO flash safety margins
+// Usable daylight is treated as sunrise + margin to sunset - margin.
 const int AUTO_FLASH_AFTER_SUNRISE_MIN = 30;
 const int AUTO_FLASH_BEFORE_SUNSET_MIN = 45;
 
@@ -126,8 +124,17 @@ enum FlashMode : uint8_t {
   FLASH_MODE_OFF = 2
 };
 
+// Telegram user-interface language.
+// Code comments and serial logs stay English. Telegram user text
+// can be switched between English, German and Spanish.
+enum UiLanguage : uint8_t {
+  LANG_EN = 0,
+  LANG_DE = 1,
+  LANG_ES = 2
+};
+
 // ======================================================
-// Global state
+// Globals
 // ======================================================
 WiFiClientSecure secured_client;
 UniversalTelegramBot* bot = nullptr;
@@ -142,6 +149,7 @@ double locationLongitude = DEFAULT_LOCATION_LONGITUDE;
 
 bool sleepEnabled = true;
 FlashMode flashMode = FLASH_MODE_AUTO;
+UiLanguage uiLanguage = LANG_EN;
 long lastProcessedUpdateId = 0;
 
 bool wifiSetupRequested = false;
@@ -353,7 +361,75 @@ bool isAllowedCommandChat(const String &chatId) {
 }
 
 // ======================================================
-// Telegram bot setup
+// Language / Telegram UI text
+// ======================================================
+String uiLanguageCode() {
+  switch (uiLanguage) {
+    case LANG_DE: return "de";
+    case LANG_ES: return "es";
+    case LANG_EN:
+    default:
+      return "en";
+  }
+}
+
+String uiLanguageLabel() {
+  switch (uiLanguage) {
+    case LANG_DE: return "Deutsch";
+    case LANG_ES: return "Español";
+    case LANG_EN:
+    default:
+      return "English";
+  }
+}
+
+UiLanguage parseUiLanguageCode(String code) {
+  code.trim();
+  code.toLowerCase();
+
+  if (code == "de" || code == "deutsch" || code == "german") {
+    return LANG_DE;
+  }
+
+  if (code == "es" || code == "esp" || code == "espanol" || code == "español" || code == "spanish") {
+    return LANG_ES;
+  }
+
+  return LANG_EN;
+}
+
+String tr(const char* en, const char* de, const char* es) {
+  switch (uiLanguage) {
+    case LANG_DE: return String(de);
+    case LANG_ES: return String(es);
+    case LANG_EN:
+    default:
+      return String(en);
+  }
+}
+
+void saveUiLanguage() {
+  prefs.putString("uiLang", uiLanguageCode());
+}
+
+bool commandMatches(const String &cmd, const char* a, const char* b = "", const char* c = "", const char* d = "") {
+  if (cmd == a) return true;
+  if (strlen(b) > 0 && cmd == b) return true;
+  if (strlen(c) > 0 && cmd == c) return true;
+  if (strlen(d) > 0 && cmd == d) return true;
+  return false;
+}
+
+bool commandStartsWithAny(const String &cmd, const char* a, const char* b = "", const char* c = "") {
+  if (cmd.startsWith(a)) return true;
+  if (strlen(b) > 0 && cmd.startsWith(b)) return true;
+  if (strlen(c) > 0 && cmd.startsWith(c)) return true;
+  return false;
+}
+
+
+// ======================================================
+// Telegram Bot Init
 // ======================================================
 bool telegramConfigured() {
   String token = String(TELEGRAM_BOT_TOKEN);
@@ -369,14 +445,14 @@ void initTelegramBot() {
   }
 
   if (!telegramConfigured()) {
-    Serial.println("Telegram Bot Token fehlt. Telegram bleibt deaktiviert.");
+    Serial.println("Telegram bot token missing. Telegram stays disabled.");
     return;
   }
 
   bot = new UniversalTelegramBot(TELEGRAM_BOT_TOKEN, secured_client);
   bot->longPoll = 5;
 
-  Serial.println("Telegram Bot initialisiert.");
+  Serial.println("Telegram bot initialized.");
 }
 
 bool telegramReady() {
@@ -384,7 +460,7 @@ bool telegramReady() {
 }
 
 // ======================================================
-// Time helpers
+// Time utilities
 // ======================================================
 bool timeLooksValid() {
   time_t now = time(nullptr);
@@ -433,9 +509,8 @@ String formatMinutesHHMM(int minutes) {
 
 // ======================================================
 // Sunrise / sunset calculation
-//
-// Approximation based on the common NOAA-style formula.
-// This is accurate enough for deciding whether the flash is needed.
+// Based on a NOAA-style equation.
+// Good enough for the AUTO flash decision.
 // ======================================================
 const double DEG2RAD_CONST = 0.017453292519943295;
 const double RAD2DEG_CONST = 57.29577951308232;
@@ -662,19 +737,19 @@ String daylightWindowLabel() {
   int daylightEndMin;
 
   if (!getSunTimesLocalMinutes(sunriseMin, sunsetMin)) {
-    return "unbekannt";
+    return tr("unknown", "unbekannt", "desconocido");
   }
 
   if (!getUsableDaylightWindowMinutes(daylightStartMin, daylightEndMin)) {
-    return "unbekannt";
+    return tr("unknown", "unbekannt", "desconocido");
   }
 
   String label;
-  label += "Sonnenaufgang: ";
+  label += tr("sunrise: ", "Sonnenaufgang: ", "amanecer: ");
   label += formatMinutesHHMM(sunriseMin);
-  label += ", Sonnenuntergang: ";
+  label += tr(", sunset: ", ", Sonnenuntergang: ", ", atardecer: ");
   label += formatMinutesHHMM(sunsetMin);
-  label += ", nutzbares Licht: ";
+  label += tr(", usable daylight: ", ", nutzbares Licht: ", ", luz util: ");
   label += formatMinutesHHMM(daylightStartMin);
   label += "-";
   label += formatMinutesHHMM(daylightEndMin);
@@ -682,17 +757,22 @@ String daylightWindowLabel() {
   return label;
 }
 
+
 // ======================================================
 // Flash
 // ======================================================
 const char* flashModeLabel() {
   switch (flashMode) {
     case FLASH_MODE_AUTO: return "AUTO";
-    case FLASH_MODE_ON: return "EIN";
-    case FLASH_MODE_OFF: return "AUS";
-    default: return "AUTO";
+    case FLASH_MODE_ON:
+      return (uiLanguage == LANG_DE) ? "EIN" : ((uiLanguage == LANG_ES) ? "ENCENDIDO" : "ON");
+    case FLASH_MODE_OFF:
+      return (uiLanguage == LANG_DE) ? "AUS" : ((uiLanguage == LANG_ES) ? "APAGADO" : "OFF");
+    default:
+      return "AUTO";
   }
 }
+
 
 bool effectiveFlashEnabled() {
   switch (flashMode) {
@@ -703,8 +783,8 @@ bool effectiveFlashEnabled() {
       return false;
 
     case FLASH_MODE_AUTO:
-      // AUTO flash uses the calculated daylight window.
-      // If time or sun data is missing, fall back to flash ON.
+      // AUTO flash is based on sunrise/sunset with safety margins.
+      // If time or daylight calculation is unavailable, flash ON is safer.
       return !isUsableDaylightNow();
 
     default:
@@ -713,8 +793,13 @@ bool effectiveFlashEnabled() {
 }
 
 String effectiveFlashLabel() {
-  return effectiveFlashEnabled() ? "EIN" : "AUS";
+  if (effectiveFlashEnabled()) {
+    return tr("ON", "EIN", "ENCENDIDO");
+  }
+
+  return tr("OFF", "AUS", "APAGADO");
 }
+
 
 void initFlashLED() {
   pinMode(FLASH_LED_PIN, OUTPUT);
@@ -737,6 +822,7 @@ void loadPrefs() {
 
   sleepEnabled = prefs.getBool("sleepOn", true);
   flashMode = (FlashMode)prefs.getUInt("flashMd", FLASH_MODE_AUTO);
+  uiLanguage = parseUiLanguageCode(prefs.getString("uiLang", "en"));
   lastProcessedUpdateId = prefs.getLong("lastUpd", 0);
   wifiSetupRequested = prefs.getBool("wifiSetupReq", false);
 
@@ -811,18 +897,18 @@ bool waitForWiFi(unsigned long timeoutMs = 15000) {
 bool connectStoredWiFi(unsigned long timeoutMs) {
   WiFi.mode(WIFI_STA);
 
-  Serial.print("Verbinde mit gespeichertem WLAN");
+  Serial.print("Connecting to stored Wi-Fi");
 
-  // Without arguments, WiFi.begin() uses the credentials stored by the ESP32.
+  // WiFi.begin() without SSID/password uses stored credentials.
   WiFi.begin();
 
   if (waitForWiFi(timeoutMs)) {
-    Serial.print("Verbunden. IP: ");
+    Serial.print("Connected. IP: ");
     Serial.println(WiFi.localIP());
     return true;
   }
 
-  Serial.println("Gespeichertes WLAN nicht erreichbar.");
+  Serial.println("Stored Wi-Fi is not reachable.");
   return false;
 }
 
@@ -858,8 +944,8 @@ void saveConfigFromPortal(
 }
 
 bool startWiFiSetupPortal() {
-  Serial.println("Starte WiFi Setup Portal...");
-  Serial.print("AP Name: ");
+  Serial.println("Starting Wi-Fi setup portal...");
+  Serial.print("AP name: ");
   Serial.println(WIFI_SETUP_AP_NAME);
 
   char notifyBuffer[256];
@@ -923,12 +1009,12 @@ bool startWiFiSetupPortal() {
   if (connected && WiFi.status() == WL_CONNECTED) {
     saveConfigFromPortal(pNotify, pCommand, pAudit, pLat, pLon);
 
-    Serial.print("WLAN ueber Setup Portal verbunden. IP: ");
+    Serial.print("Wi-Fi connected through setup portal. IP: ");
     Serial.println(WiFi.localIP());
     return true;
   }
 
-  Serial.println("WiFi Setup Portal beendet ohne Verbindung.");
+  Serial.println("Wi-Fi setup portal ended without connection.");
   return false;
 }
 
@@ -951,9 +1037,9 @@ bool connectWiFiManaged(
   bool portalWasOneShotRequested = forcePortal;
 
   if (forcePortal) {
-    Serial.println("WiFi Setup Portal wurde explizit angefordert.");
+    Serial.println("Wi-Fi setup portal was explicitly requested.");
   } else {
-    Serial.println("WLAN fehlgeschlagen. Setup Portal wird als Fallback gestartet.");
+    Serial.println("Wi-Fi failed. Starting setup portal as fallback.");
   }
 
   connected = startWiFiSetupPortal();
@@ -967,8 +1053,8 @@ bool connectWiFiManaged(
     return true;
   }
 
-  // If the portal times out, the old credentials may still be valid.
-  // Try them once more before giving up.
+  // If the portal timed out and old credentials are still valid,
+  // try the stored Wi-Fi one more time.
   connected = connectStoredWiFi(connectTimeoutMs);
 
   return connected;
@@ -977,7 +1063,7 @@ bool connectWiFiManaged(
 bool ensureWiFiConnected(unsigned long timeoutMs = 10000) {
   if (WiFi.status() == WL_CONNECTED) return true;
 
-  Serial.println("WLAN weg, verbinde neu...");
+  Serial.println("Wi-Fi lost, reconnecting...");
   return connectStoredWiFi(timeoutMs);
 }
 
@@ -1052,7 +1138,7 @@ bool initCamera() {
   esp_err_t err = esp_camera_init(&config);
 
   if (err != ESP_OK) {
-    Serial.printf("Kamera-Init fehlgeschlagen, Fehler: 0x%x\n", err);
+    Serial.printf("Camera init failed, error: 0x%x\n", err);
     return false;
   }
 
@@ -1097,13 +1183,16 @@ time_t nextScheduledEpochLocal() {
 String nextWindowLabel() {
   time_t nextEpoch = nextScheduledEpochLocal();
 
-  if (nextEpoch == 0) return "unbekannt";
+  if (nextEpoch == 0) {
+    return tr("unknown", "unbekannt", "desconocido");
+  }
 
   struct tm nextTm;
   localtime_r(&nextEpoch, &nextTm);
 
   return formatTm(nextTm);
 }
+
 
 uint64_t nextWakeDelayUs() {
   time_t nextEpoch = nextScheduledEpochLocal();
@@ -1129,12 +1218,13 @@ String wakeCauseLabel() {
       return "Power-On/Reset";
 
     default:
-      return "Sonstiger Neustart";
+      return tr("Other restart", "Sonstiger Neustart", "Otro reinicio");
   }
 }
 
+
 String buildUsersListMessage() {
-  String msg = "User-Konfiguration:\n";
+  String msg = tr("User configuration:\n", "User-Konfiguration:\n", "Configuracion de usuarios:\n");
 
   msg += "Command IDs: ";
   msg += commandChatIdsCsv.length() ? commandChatIdsCsv : "-";
@@ -1148,66 +1238,75 @@ String buildUsersListMessage() {
   msg += auditChatIdsCsv.length() ? auditChatIdsCsv : "-";
   msg += "\n";
 
+  msg += tr("Language: ", "Sprache: ", "Idioma: ");
+  msg += uiLanguageLabel();
+  msg += "\n";
+
   return msg;
 }
 
+
 String buildStatusMessage() {
-  String msg = "Systemstatus:\n";
+  String msg = tr("System status:\n", "Systemstatus:\n", "Estado del sistema:\n");
 
   msg += "Wakeup: " + wakeCauseLabel() + "\n";
 
   struct tm ti;
   if (getLocalTm(ti, 100)) {
-    msg += "Zeit: " + formatTm(ti) + "\n";
+    msg += tr("Time: ", "Zeit: ", "Hora: ") + formatTm(ti) + "\n";
   } else {
-    msg += "Zeit: unbekannt\n";
+    msg += tr("Time: unknown\n", "Zeit: unbekannt\n", "Hora: desconocida\n");
   }
 
-  msg += "WLAN: ";
-  msg += (WiFi.status() == WL_CONNECTED) ? "verbunden\n" : "getrennt\n";
+  msg += "Wi-Fi: ";
+  msg += (WiFi.status() == WL_CONNECTED) ? tr("connected\n", "verbunden\n", "conectado\n") : tr("disconnected\n", "getrennt\n", "desconectado\n");
 
   msg += "IP: ";
   msg += (WiFi.status() == WL_CONNECTED) ? WiFi.localIP().toString() : "-";
   msg += "\n";
 
   msg += "Telegram: ";
-  msg += telegramConfigured() ? "konfiguriert\n" : "nicht konfiguriert\n";
+  msg += telegramConfigured() ? tr("configured\n", "konfiguriert\n", "configurado\n") : tr("not configured\n", "nicht konfiguriert\n", "no configurado\n");
 
-  msg += "WiFi Setup vorgemerkt: ";
-  msg += wifiSetupRequested ? "JA\n" : "NEIN\n";
+  msg += tr("Wi-Fi setup requested: ", "Wi-Fi Setup vorgemerkt: ", "Configuracion Wi-Fi pendiente: ");
+  msg += wifiSetupRequested ? tr("YES\n", "JA\n", "SI\n") : tr("NO\n", "NEIN\n", "NO\n");
 
-  msg += "Command User: ";
+  msg += "Command users: ";
   msg += String(countCsvIds(commandChatIdsCsv)) + "\n";
 
-  msg += "Notify User: ";
+  msg += "Notify users: ";
   msg += String(countCsvIds(notifyChatIdsCsv)) + "\n";
 
-  msg += "Audit User: ";
+  msg += "Audit users: ";
   msg += String(countCsvIds(auditChatIdsCsv)) + "\n";
 
-  msg += "Kamera: aktiv\n";
-  msg += "PIR: aktiv\n";
+  msg += tr("Camera: active\n", "Kamera: aktiv\n", "Camara: activa\n");
+  msg += tr("PIR: active\n", "PIR: aktiv\n", "PIR: activo\n");
 
-  msg += "Blitzmodus: ";
+  msg += tr("Flash mode: ", "Blitzmodus: ", "Modo de luz: ");
   msg += flashModeLabel();
   msg += "\n";
 
-  msg += "Blitz effektiv: ";
+  msg += tr("Effective flash: ", "Blitz effektiv: ", "Luz efectiva: ");
   msg += effectiveFlashLabel();
   msg += "\n";
 
-  msg += "Standort: ";
+  msg += tr("Location: ", "Standort: ", "Ubicacion: ");
   msg += String(locationLatitude, 6);
   msg += ", ";
   msg += String(locationLongitude, 6);
   msg += "\n";
 
-  msg += "Auto-Lichtfenster: ";
+  msg += tr("Auto light window: ", "Auto-Lichtfenster: ", "Ventana de luz auto: ");
   msg += daylightWindowLabel();
   msg += "\n";
 
-  msg += "Schlafmodus: ";
-  msg += sleepEnabled ? "EIN" : "AUS";
+  msg += tr("Sleep mode: ", "Schlafmodus: ", "Modo dormir: ");
+  msg += sleepEnabled ? tr("ON", "EIN", "ACTIVO") : tr("OFF", "AUS", "DESACTIVADO");
+  msg += "\n";
+
+  msg += tr("Language: ", "Sprache: ", "Idioma: ");
+  msg += uiLanguageLabel();
   msg += "\n";
 
   if (sleepArmPending) {
@@ -1215,24 +1314,25 @@ String buildStatusMessage() {
       (long)((sleepArmDeadlineMs > millis()) ?
       ((sleepArmDeadlineMs - millis()) / 1000UL) : 0);
 
-    msg += "Sleep-Countdown: " + String(remain) + " s\n";
+    msg += tr("Sleep countdown: ", "Sleep-Countdown: ", "Cuenta atras dormir: ") + String(remain) + " s\n";
   }
 
   if (sleepEnabled) {
-    msg += "Naechstes Online-Fenster: " + nextWindowLabel();
+    msg += tr("Next online window: ", "Naechstes Online-Fenster: ", "Proxima ventana online: ") + nextWindowLabel();
   } else {
-    msg += "Naechstes Online-Fenster: deaktiviert (Sleep AUS)";
+    msg += tr("Next online window: disabled (sleep OFF)", "Naechstes Online-Fenster: deaktiviert (Sleep AUS)", "Proxima ventana online: desactivada (dormir OFF)");
   }
 
   return msg;
 }
 
+
 // ======================================================
-// Telegram sending helpers
+// Telegram sending
 // ======================================================
 void sendTelegramTextToOne(const String &chatId, const String &msg) {
   if (!telegramReady()) {
-    Serial.println("Telegram nicht bereit, Nachricht wird nicht gesendet.");
+    Serial.println("Telegram not ready, message not sent.");
     return;
   }
 
@@ -1240,6 +1340,7 @@ void sendTelegramTextToOne(const String &chatId, const String &msg) {
     bot->sendMessage(chatId, msg, "");
   }
 }
+
 
 void sendTelegramTextToCsvList(
   const String &csv,
@@ -1285,17 +1386,19 @@ void sendStatusToAll() {
 }
 
 String actorLabel(const String &chatId) {
-  return "Chat-ID " + chatId;
+  return "Chat ID " + chatId;
 }
 
+
 void announceSettingChangeToAll(const String &changeText, const String &actorChatId) {
-  String msg = "Einstellung geaendert:\n";
+  String msg = tr("Setting changed:\n", "Einstellung geaendert:\n", "Ajuste cambiado:\n");
   msg += changeText;
-  msg += "\nGeaendert von: ";
+  msg += tr("\nChanged by: ", "\nGeaendert von: ", "\nCambiado por: ");
   msg += actorLabel(actorChatId);
 
   sendTelegramTextToAll(msg);
 }
+
 
 void reportUnauthorizedAttempt(const String &chatId, const String &cmdText) {
   if (millis() - lastUnauthorizedAuditMs < UNAUTHORIZED_AUDIT_THROTTLE_MS) {
@@ -1304,18 +1407,19 @@ void reportUnauthorizedAttempt(const String &chatId, const String &cmdText) {
 
   lastUnauthorizedAuditMs = millis();
 
-  String msg = "Unberechtigter Zugriffsversuch:\n";
-  msg += "Von: " + actorLabel(chatId) + "\n";
-  msg += "Befehl: " + cmdText;
+  String msg = tr("Unauthorized access attempt:\n", "Unberechtigter Zugriffsversuch:\n", "Intento de acceso no autorizado:\n");
+  msg += tr("From: ", "Von: ", "De: ") + actorLabel(chatId) + "\n";
+  msg += tr("Command: ", "Befehl: ", "Comando: ") + cmdText;
 
   sendTelegramTextToAudit(msg);
 }
+
 
 void sendPhotoToOne(const String &chatId, const String &caption = "") {
   if (!telegramReady()) return;
 
   if (!ensureWiFiConnected()) {
-    Serial.println("Kein WLAN, Foto konnte nicht gesendet werden.");
+    Serial.println("No Wi-Fi, photo could not be sent.");
     return;
   }
 
@@ -1333,7 +1437,7 @@ void sendPhotoToOne(const String &chatId, const String &caption = "") {
   }
 
   if (!fb) {
-    bot->sendMessage(chatId, "Fotoaufnahme fehlgeschlagen.", "");
+    bot->sendMessage(chatId, tr("Photo capture failed.", "Fotoaufnahme fehlgeschlagen.", "No se pudo tomar la foto."), "");
     return;
   }
 
@@ -1355,12 +1459,13 @@ void sendPhotoToOne(const String &chatId, const String &caption = "") {
   );
 
   if (!sent) {
-    bot->sendMessage(chatId, "Foto konnte nicht gesendet werden.", "");
+    bot->sendMessage(chatId, tr("Photo could not be sent.", "Foto konnte nicht gesendet werden.", "No se pudo enviar la foto."), "");
   }
 
   esp_camera_fb_return(fb);
   fb = nullptr;
 }
+
 
 void sendPhotoToAll(const String &caption = "") {
   String norm = normalizeCsvIds(notifyChatIdsCsv);
@@ -1397,17 +1502,25 @@ void armSleepCountdown(const String &actorChatId) {
 
   if (wasOff) {
     announceSettingChangeToAll(
-      "Schlafmodus wurde auf EIN gesetzt. Deep-Sleep startet in 5 Minuten.",
+      tr(
+        "Sleep mode set to ON. Deep sleep starts in 5 minutes.",
+        "Schlafmodus wurde auf EIN gesetzt. Deep Sleep startet in 5 Minuten.",
+        "Modo dormir activado. Deep Sleep empieza en 5 minutos."
+      ),
       actorChatId
     );
   } else {
     sendTelegramTextToOne(
       actorChatId,
-      "Deep-Sleep wird in 5 Minuten aktiviert. "
-      "Du kannst in dieser Zeit noch Einstellungen aendern oder mit /sleep off abbrechen."
+      tr(
+        "Deep sleep will start in 5 minutes. You can still change settings or cancel with /sleep off.",
+        "Deep Sleep wird in 5 Minuten aktiviert. Du kannst noch Einstellungen aendern oder mit /sleep off abbrechen.",
+        "Deep Sleep se activara en 5 minutos. Puedes cambiar ajustes o cancelar con /sleep off."
+      )
     );
   }
 }
+
 
 void disableSleepNow(const String &actorChatId) {
   bool wasOn = sleepEnabled || sleepArmPending;
@@ -1421,13 +1534,21 @@ void disableSleepNow(const String &actorChatId) {
 
   if (wasOn) {
     announceSettingChangeToAll(
-      "Schlafmodus wurde auf AUS gesetzt. Die Kamera bleibt dauerhaft online.",
+      tr(
+        "Sleep mode set to OFF. The camera stays online.",
+        "Schlafmodus wurde auf AUS gesetzt. Die Kamera bleibt dauerhaft online.",
+        "Modo dormir desactivado. La camara queda en linea."
+      ),
       actorChatId
     );
   } else {
-    sendTelegramTextToOne(actorChatId, "Schlafmodus ist bereits AUS.");
+    sendTelegramTextToOne(
+      actorChatId,
+      tr("Sleep mode is already OFF.", "Schlafmodus ist bereits AUS.", "El modo dormir ya esta desactivado.")
+    );
   }
 }
+
 
 void enterDeepSleepNow() {
   flashOff();
@@ -1437,8 +1558,8 @@ void enterDeepSleepNow() {
 
   uint64_t wakeDelayUs = nextWakeDelayUs();
 
-  Serial.println("Gehe jetzt in Deep-Sleep...");
-  Serial.print("Naechster Timer-Wakeup in Sekunden: ");
+  Serial.println("Entering deep sleep...");
+  Serial.print("Next timer wakeup in seconds: ");
   Serial.println((unsigned long)(wakeDelayUs / 1000000ULL));
 
   WiFi.disconnect();
@@ -1452,7 +1573,7 @@ void enterDeepSleepNow() {
 }
 
 // ======================================================
-// Telegram command handling
+// Telegram commands
 // ======================================================
 void processSleepLogicTick() {
   if (!sleepEnabled) return;
@@ -1476,19 +1597,19 @@ void handleUsersCommand(const String &chat_id, const String &cmd) {
     String* list = roleListPointer(role);
 
     if (!list) {
-      sendTelegramTextToOne(chat_id, "Unbekannte Rolle. Nutze notify, command oder audit.");
+      sendTelegramTextToOne(chat_id, tr("Unknown role. Use notify, command or audit.", "Unbekannte Rolle. Nutze notify, command oder audit.", "Rol desconocido. Usa notify, command o audit."));
       return;
     }
 
     *list = addIdToCsv(*list, id);
     saveRoleList(role);
 
-    String msg = "User hinzugefuegt:\n";
-    msg += "Rolle: " + roleLabel(role) + "\n";
-    msg += "Chat-ID: " + id;
+    String msg = tr("User added:\n", "User hinzugefuegt:\n", "Usuario agregado:\n");
+    msg += tr("Role: ", "Rolle: ", "Rol: ") + roleLabel(role) + "\n";
+    msg += "Chat ID: " + id;
 
     sendTelegramTextToOne(chat_id, msg);
-    sendTelegramTextToAudit("User-Liste geaendert:\n" + msg + "\nVon: " + actorLabel(chat_id));
+    sendTelegramTextToAudit(tr("User list changed:\n", "User-Liste geaendert:\n", "Lista de usuarios cambiada:\n") + msg + tr("\nBy: ", "\nVon: ", "\nPor: ") + actorLabel(chat_id));
     return;
   }
 
@@ -1496,37 +1617,36 @@ void handleUsersCommand(const String &chat_id, const String &cmd) {
     String* list = roleListPointer(role);
 
     if (!list) {
-      sendTelegramTextToOne(chat_id, "Unbekannte Rolle. Nutze notify, command oder audit.");
+      sendTelegramTextToOne(chat_id, tr("Unknown role. Use notify, command or audit.", "Unbekannte Rolle. Nutze notify, command oder audit.", "Rol desconocido. Usa notify, command o audit."));
       return;
     }
 
     *list = removeIdFromCsv(*list, id);
     saveRoleList(role);
 
-    String msg = "User entfernt:\n";
-    msg += "Rolle: " + roleLabel(role) + "\n";
-    msg += "Chat-ID: " + id;
+    String msg = tr("User removed:\n", "User entfernt:\n", "Usuario eliminado:\n");
+    msg += tr("Role: ", "Rolle: ", "Rol: ") + roleLabel(role) + "\n";
+    msg += "Chat ID: " + id;
 
     sendTelegramTextToOne(chat_id, msg);
-    sendTelegramTextToAudit("User-Liste geaendert:\n" + msg + "\nVon: " + actorLabel(chat_id));
+    sendTelegramTextToAudit(tr("User list changed:\n", "User-Liste geaendert:\n", "Lista de usuarios cambiada:\n") + msg + tr("\nBy: ", "\nVon: ", "\nPor: ") + actorLabel(chat_id));
     return;
   }
 
   sendTelegramTextToOne(
     chat_id,
-    "User-Befehl nicht erkannt.\n\n"
-    "Beispiele:\n"
-    "/users list\n"
-    "/users add notify 123456789\n"
-    "/users add command 123456789\n"
-    "/users add audit 123456789\n"
-    "/users remove notify 123456789"
+    tr(
+      "User command not recognized.\n\nExamples:\n/users list\n/users add notify 123456789\n/users add command 123456789\n/users add audit 123456789\n/users remove notify 123456789",
+      "User-Befehl nicht erkannt.\n\nBeispiele:\n/users list\n/users add notify 123456789\n/users add command 123456789\n/users add audit 123456789\n/users remove notify 123456789",
+      "Comando de usuario no reconocido.\n\nEjemplos:\n/users list\n/users add notify 123456789\n/users add command 123456789\n/users add audit 123456789\n/users remove notify 123456789"
+    )
   );
 }
 
+
 void handleLocationCommand(const String &chat_id, const String &cmd) {
-  if (cmd == "/location show") {
-    String msg = "Standort:\n";
+  if (cmd == "/location show" || cmd == "/ubicacion mostrar" || cmd == "/standort anzeigen") {
+    String msg = tr("Location:\n", "Standort:\n", "Ubicacion:\n");
     msg += "Latitude: " + String(locationLatitude, 6) + "\n";
     msg += "Longitude: " + String(locationLongitude, 6) + "\n";
     msg += daylightWindowLabel();
@@ -1556,7 +1676,7 @@ void handleLocationCommand(const String &chat_id, const String &cmd) {
 
     if (!isfinite(newLat) || newLat < -90.0 || newLat > 90.0 ||
         !isfinite(newLon) || newLon < -180.0 || newLon > 180.0) {
-      sendTelegramTextToOne(chat_id, "Ungueltiger Standort. Latitude -90..90, Longitude -180..180.");
+      sendTelegramTextToOne(chat_id, tr("Invalid location. Latitude -90..90, longitude -180..180.", "Ungueltiger Standort. Latitude -90..90, Longitude -180..180.", "Ubicacion invalida. Latitud -90..90, longitud -180..180."));
       return;
     }
 
@@ -1564,7 +1684,7 @@ void handleLocationCommand(const String &chat_id, const String &cmd) {
     locationLongitude = newLon;
     saveTelegramAndDeviceConfig();
 
-    String msg = "Standort aktualisiert:\n";
+    String msg = tr("Location updated:\n", "Standort aktualisiert:\n", "Ubicacion actualizada:\n");
     msg += "Latitude: " + String(locationLatitude, 6) + "\n";
     msg += "Longitude: " + String(locationLongitude, 6);
 
@@ -1574,10 +1694,137 @@ void handleLocationCommand(const String &chat_id, const String &cmd) {
 
   sendTelegramTextToOne(
     chat_id,
-    "Location-Befehl nicht erkannt.\n\n"
-    "Beispiele:\n"
-    "/location show\n"
-    "/location set 47.3769 8.5417"
+    tr(
+      "Location command not recognized.\n\nExamples:\n/location show\n/location set 47.3769 8.5417",
+      "Location-Befehl nicht erkannt.\n\nBeispiele:\n/location show\n/location set 47.3769 8.5417",
+      "Comando de ubicacion no reconocido.\n\nEjemplos:\n/location show\n/location set 47.3769 8.5417"
+    )
+  );
+}
+
+
+
+String buildHelpMessage() {
+  String msg;
+
+  msg += tr("Hello. I am the ESPSECCAM camera.\n\n", "Hallo. Ich bin die ESPSECCAM Kamera.\n\n", "Hola. Soy la camara ESPSECCAM.\n\n");
+  msg += tr("Commands:\n", "Befehle:\n", "Comandos:\n");
+
+  msg += "/whoami - ";
+  msg += tr("show your Telegram chat ID", "eigene Telegram Chat-ID anzeigen", "mostrar tu Telegram chat ID");
+  msg += "\n";
+
+  msg += "/photo, /foto - ";
+  msg += tr("send a current photo", "aktuelles Foto senden", "enviar una foto actual");
+  msg += "\n";
+
+  msg += "/status, /estado - ";
+  msg += tr("show system status", "Systemstatus anzeigen", "mostrar estado del sistema");
+  msg += "\n";
+
+  msg += "/flash auto, /blitz auto, /luz auto - ";
+  msg += tr("automatic flash", "automatischer Blitz", "luz automatica");
+  msg += "\n";
+
+  msg += "/flash on, /blitz ein, /luz encendida - ";
+  msg += tr("force flash on", "Blitz einschalten", "encender la luz");
+  msg += "\n";
+
+  msg += "/flash off, /blitz aus, /luz apagada - ";
+  msg += tr("force flash off", "Blitz ausschalten", "apagar la luz");
+  msg += "\n";
+
+  msg += "/sleep on, /schlaf ein, /dormir activar - ";
+  msg += tr("enable deep sleep", "Deep Sleep aktivieren", "activar Deep Sleep");
+  msg += "\n";
+
+  msg += "/sleep off, /schlaf aus, /dormir desactivar - ";
+  msg += tr("keep device online", "Geraet online lassen", "mantener el dispositivo en linea");
+  msg += "\n";
+
+  msg += "/wifi setup - ";
+  msg += tr("request Wi-Fi setup", "Wi-Fi Setup vormerken", "preparar configuracion Wi-Fi");
+  msg += "\n";
+
+  msg += "/wifi portal - ";
+  msg += tr("restart and open the setup portal", "neu starten und Setup Portal oeffnen", "reiniciar y abrir el portal de configuracion");
+  msg += "\n";
+
+  msg += "/wifi cancel - ";
+  msg += tr("cancel pending Wi-Fi setup", "vorgemerkten Wi-Fi Setup abbrechen", "cancelar configuracion Wi-Fi pendiente");
+  msg += "\n";
+
+  msg += "/wifi forget - ";
+  msg += tr("delete stored Wi-Fi after confirmation", "WLAN-Daten nach Bestaetigung loeschen", "borrar Wi-Fi despues de confirmar");
+  msg += "\n";
+
+  msg += "/language en, /language de, /language es - ";
+  msg += tr("change language", "Sprache aendern", "cambiar idioma");
+  msg += "\n";
+
+  msg += "/users list\n";
+  msg += "/users add notify <chat_id>\n";
+  msg += "/users add command <chat_id>\n";
+  msg += "/users add audit <chat_id>\n";
+  msg += "/users remove notify <chat_id>\n";
+  msg += "/location show\n";
+  msg += "/location set <lat> <lon>\n";
+
+  return msg;
+}
+
+bool parseLanguageCommand(const String &cmd, String &langOut) {
+  String prefixes[] = {
+    "/language ", "language ",
+    "/sprache ", "sprache ",
+    "/idioma ", "idioma "
+  };
+
+  for (unsigned int i = 0; i < sizeof(prefixes) / sizeof(prefixes[0]); i++) {
+    if (cmd.startsWith(prefixes[i])) {
+      langOut = cmd.substring(prefixes[i].length());
+      langOut.trim();
+      return langOut.length() > 0;
+    }
+  }
+
+  return false;
+}
+
+void handleLanguageCommand(const String &chat_id, const String &cmd) {
+  String requestedLang;
+
+  if (!parseLanguageCommand(cmd, requestedLang)) {
+    sendTelegramTextToOne(
+      chat_id,
+      "Language / Sprache / Idioma:\n/language en\n/language de\n/language es"
+    );
+    return;
+  }
+
+  requestedLang.trim();
+  requestedLang.toLowerCase();
+
+  if (requestedLang != "en" && requestedLang != "english" &&
+      requestedLang != "de" && requestedLang != "deutsch" && requestedLang != "german" &&
+      requestedLang != "es" && requestedLang != "esp" && requestedLang != "espanol" && requestedLang != "español" && requestedLang != "spanish") {
+    sendTelegramTextToOne(
+      chat_id,
+      "Language / Sprache / Idioma:\n/language en\n/language de\n/language es"
+    );
+    return;
+  }
+
+  uiLanguage = parseUiLanguageCode(requestedLang);
+  saveUiLanguage();
+
+  sendTelegramTextToOne(
+    chat_id,
+    tr(
+      "Language set to English.",
+      "Sprache auf Deutsch gesetzt.",
+      "Idioma cambiado a Español."
+    )
   );
 }
 
@@ -1591,112 +1838,150 @@ void handleNewMessages(int numNewMessages) {
     String cmd = text;
     cmd.toLowerCase();
 
-    // Allow /whoami for everyone so a new user can find their chat ID.
-    if (cmd == "/whoami" || cmd == "whoami") {
-      bot->sendMessage(chat_id, "Deine Chat-ID ist:\n" + chat_id, "");
+    // Everyone may use /whoami so a new user can find their chat ID.
+    if (cmd == "/whoami" || cmd == "whoami" || cmd == "/quiensoy" || cmd == "quiensoy") {
+      bot->sendMessage(
+        chat_id,
+        tr("Your chat ID is:\n", "Deine Chat-ID ist:\n", "Tu chat ID es:\n") + chat_id,
+        ""
+      );
       continue;
     }
 
     if (!isAllowedCommandChat(chat_id)) {
-      bot->sendMessage(chat_id, "Dieser Bot ist nicht freigeschaltet. Sende /whoami, um deine Chat-ID zu sehen.", "");
+      bot->sendMessage(
+        chat_id,
+        tr(
+          "This bot is not enabled for your chat. Send /whoami to see your chat ID.",
+          "Dieser Bot ist nicht fuer dich freigeschaltet. Sende /whoami, um deine Chat-ID zu sehen.",
+          "Este bot no esta habilitado para este chat. Envia /whoami para ver tu chat ID."
+        ),
+        ""
+      );
       reportUnauthorizedAttempt(chat_id, text);
       continue;
     }
 
-    if (cmd == "/start" || cmd == "/help") {
-      String welcome;
-
-      welcome += "Hallo! Ich bin die Kamera.\n\n";
-      welcome += "Befehle:\n";
-      welcome += "/whoami - eigene Chat-ID anzeigen\n";
-      welcome += "/foto - aktuelles Foto senden\n";
-      welcome += "/status - Systemstatus anzeigen\n";
-      welcome += "/blitz auto - Auto-Blitz nach Sonnenstand\n";
-      welcome += "/blitz ein - Blitz immer ein\n";
-      welcome += "/blitz aus - Blitz immer aus\n";
-      welcome += "/sleep on - Deep-Sleep aktivieren\n";
-      welcome += "/sleep off - dauerhaft online bleiben\n";
-      welcome += "/wifi setup - WiFi Setup beim naechsten passenden Wake vormerken\n";
-      welcome += "/wifi portal - sofort ins WiFi Setup Portal neu starten\n";
-      welcome += "/wifi cancel - vorgemerkten WiFi Setup abbrechen\n";
-      welcome += "/wifi forget - WLAN-Daten nach Bestaetigung loeschen\n";
-      welcome += "/users list - User anzeigen\n";
-      welcome += "/users add notify <chat_id>\n";
-      welcome += "/users add command <chat_id>\n";
-      welcome += "/users add audit <chat_id>\n";
-      welcome += "/users remove notify <chat_id>\n";
-      welcome += "/location show\n";
-      welcome += "/location set <lat> <lon>\n";
-
-      sendTelegramTextToOne(chat_id, welcome);
+    if (parseLanguageCommand(cmd, text)) {
+      handleLanguageCommand(chat_id, cmd);
+      continue;
     }
 
-    else if (
-      cmd == "/foto" ||
-      cmd == "mache ein foto" ||
-      cmd == "mach ein foto" ||
-      cmd == "foto"
-    ) {
-      sendPhotoToOne(chat_id, "Hier ist das aktuelle Foto.");
+    if (cmd == "/start" || cmd == "start" ||
+        cmd == "/help" || cmd == "help" ||
+        cmd == "/hilfe" || cmd == "hilfe" ||
+        cmd == "/ayuda" || cmd == "ayuda") {
+      sendTelegramTextToOne(chat_id, buildHelpMessage());
     }
 
-    else if (cmd == "/status" || cmd == "status") {
+    else if (cmd == "/photo" || cmd == "photo" ||
+             cmd == "/foto" || cmd == "foto" ||
+             cmd == "mache ein foto" ||
+             cmd == "mach ein foto" ||
+             cmd == "tomar foto" ||
+             cmd == "sacar foto") {
+      sendPhotoToOne(
+        chat_id,
+        tr("Here is the current photo.", "Hier ist das aktuelle Foto.", "Aqui esta la foto actual.")
+      );
+    }
+
+    else if (cmd == "/status" || cmd == "status" || cmd == "/estado" || cmd == "estado") {
       sendStatusToOne(chat_id);
     }
 
-    else if (cmd == "/blitz auto" || cmd == "blitz auto") {
+    else if (cmd == "/flash auto" || cmd == "flash auto" ||
+             cmd == "/blitz auto" || cmd == "blitz auto" ||
+             cmd == "/luz auto" || cmd == "luz auto") {
       if (flashMode != FLASH_MODE_AUTO) {
         flashMode = FLASH_MODE_AUTO;
         saveFlashMode();
 
         announceSettingChangeToAll(
-          "Blitzmodus wurde auf AUTO gesetzt. "
-          "Auto verwendet Sonnenaufgang/Sonnenuntergang mit Sicherheitsmarge.",
+          tr(
+            "Flash mode set to AUTO. AUTO uses sunrise/sunset with safety margins.",
+            "Blitzmodus wurde auf AUTO gesetzt. AUTO verwendet Sonnenaufgang/Sonnenuntergang mit Sicherheitsmarge.",
+            "Modo de luz cambiado a AUTO. AUTO usa amanecer/atardecer con margen de seguridad."
+          ),
           chat_id
         );
       } else {
-        sendTelegramTextToOne(chat_id, "Blitzmodus ist bereits AUTO.");
+        sendTelegramTextToOne(
+          chat_id,
+          tr("Flash mode is already AUTO.", "Blitzmodus ist bereits AUTO.", "El modo de luz ya esta en AUTO.")
+        );
       }
     }
 
-    else if (cmd == "/blitz ein" || cmd == "blitz ein") {
+    else if (cmd == "/flash on" || cmd == "flash on" ||
+             cmd == "/blitz ein" || cmd == "blitz ein" ||
+             cmd == "/luz encendida" || cmd == "luz encendida" ||
+             cmd == "/flash encendido" || cmd == "flash encendido") {
       if (flashMode != FLASH_MODE_ON) {
         flashMode = FLASH_MODE_ON;
         saveFlashMode();
 
-        announceSettingChangeToAll("Blitzmodus wurde auf EIN gesetzt.", chat_id);
+        announceSettingChangeToAll(
+          tr("Flash mode set to ON.", "Blitzmodus wurde auf EIN gesetzt.", "Luz encendida."),
+          chat_id
+        );
       } else {
-        sendTelegramTextToOne(chat_id, "Blitzmodus ist bereits EIN.");
+        sendTelegramTextToOne(
+          chat_id,
+          tr("Flash mode is already ON.", "Blitzmodus ist bereits EIN.", "La luz ya esta encendida.")
+        );
       }
     }
 
-    else if (cmd == "/blitz aus" || cmd == "blitz aus") {
+    else if (cmd == "/flash off" || cmd == "flash off" ||
+             cmd == "/blitz aus" || cmd == "blitz aus" ||
+             cmd == "/luz apagada" || cmd == "luz apagada" ||
+             cmd == "/flash apagado" || cmd == "flash apagado") {
       if (flashMode != FLASH_MODE_OFF) {
         flashMode = FLASH_MODE_OFF;
         saveFlashMode();
         flashOff();
 
-        announceSettingChangeToAll("Blitzmodus wurde auf AUS gesetzt.", chat_id);
+        announceSettingChangeToAll(
+          tr("Flash mode set to OFF.", "Blitzmodus wurde auf AUS gesetzt.", "Luz apagada."),
+          chat_id
+        );
       } else {
-        sendTelegramTextToOne(chat_id, "Blitzmodus ist bereits AUS.");
+        sendTelegramTextToOne(
+          chat_id,
+          tr("Flash mode is already OFF.", "Blitzmodus ist bereits AUS.", "La luz ya esta apagada.")
+        );
       }
     }
 
-    else if (cmd == "/sleep on" || cmd == "sleep on") {
+    else if (cmd == "/sleep on" || cmd == "sleep on" ||
+             cmd == "/sleep enable" || cmd == "sleep enable" ||
+             cmd == "/schlaf ein" || cmd == "schlaf ein" ||
+             cmd == "/schlaf an" || cmd == "schlaf an" ||
+             cmd == "/dormir activar" || cmd == "dormir activar") {
       if (sleepEnabled && !sleepArmPending && awakeUntilMs > 0) {
         sendTelegramTextToOne(
           chat_id,
-          "Deep-Sleep ist bereits aktiv. "
-          "Ich gehe nach diesem Online-Fenster wieder schlafen."
+          tr(
+            "Deep sleep is already active. I will sleep again after this online window.",
+            "Deep Sleep ist bereits aktiv. Ich gehe nach diesem Online-Fenster wieder schlafen.",
+            "Deep Sleep ya esta activo. Volvere a dormir despues de esta ventana online."
+          )
         );
       } else if (sleepArmPending) {
-        sendTelegramTextToOne(chat_id, "Deep-Sleep-Countdown laeuft bereits.");
+        sendTelegramTextToOne(
+          chat_id,
+          tr("Deep sleep countdown is already running.", "Deep-Sleep-Countdown laeuft bereits.", "La cuenta atras de Deep Sleep ya esta activa.")
+        );
       } else {
         armSleepCountdown(chat_id);
       }
     }
 
-    else if (cmd == "/sleep off" || cmd == "sleep off") {
+    else if (cmd == "/sleep off" || cmd == "sleep off" ||
+             cmd == "/sleep disable" || cmd == "sleep disable" ||
+             cmd == "/schlaf aus" || cmd == "schlaf aus" ||
+             cmd == "/dormir desactivar" || cmd == "dormir desactivar") {
       disableSleepNow(chat_id);
     }
 
@@ -1706,9 +1991,11 @@ void handleNewMessages(int numNewMessages) {
 
       sendTelegramTextToOne(
         chat_id,
-        "WiFi Setup wurde vorgemerkt. "
-        "Beim naechsten Power-On oder geplanten Online-Fenster wird das Setup Portal gestartet. "
-        "Alte WLAN-Daten werden erst ersetzt, wenn ein neues WLAN erfolgreich konfiguriert wird."
+        tr(
+          "Wi-Fi setup was requested. The setup portal will open at the next power-on or scheduled online window. Old credentials are only replaced after a new Wi-Fi network was configured successfully.",
+          "Wi-Fi Setup wurde vorgemerkt. Beim naechsten Power-On oder geplanten Online-Fenster wird das Setup Portal gestartet. Alte WLAN-Daten werden erst ersetzt, wenn ein neues WLAN erfolgreich konfiguriert wird.",
+          "Configuracion Wi-Fi preparada. En el proximo encendido o ventana online se abrira el portal. Los datos antiguos solo se reemplazan si una nueva red se configura correctamente."
+        )
       );
     }
 
@@ -1717,7 +2004,7 @@ void handleNewMessages(int numNewMessages) {
 
       sendTelegramTextToOne(
         chat_id,
-        "Vorgemerkter WiFi Setup wurde abgebrochen."
+        tr("Pending Wi-Fi setup was canceled.", "Vorgemerkter Wi-Fi Setup wurde abgebrochen.", "Configuracion Wi-Fi pendiente cancelada.")
       );
     }
 
@@ -1727,7 +2014,11 @@ void handleNewMessages(int numNewMessages) {
 
       sendTelegramTextToOne(
         chat_id,
-        "Ich starte jetzt neu und oeffne fuer 5 Minuten das WiFi Setup Portal."
+        tr(
+          "Restarting now and opening the Wi-Fi setup portal for 5 minutes.",
+          "Ich starte jetzt neu und oeffne fuer 5 Minuten das Wi-Fi Setup Portal.",
+          "Reiniciando ahora y abriendo el portal Wi-Fi por 5 minutos."
+        )
       );
 
       delay(1000);
@@ -1740,19 +2031,23 @@ void handleNewMessages(int numNewMessages) {
 
       sendTelegramTextToOne(
         chat_id,
-        "Achtung: Das loescht die gespeicherten WLAN-Daten. "
-        "Sende innerhalb von 60 Sekunden /confirm_wifi_forget zum Bestaetigen."
+        tr(
+          "Warning: this deletes the stored Wi-Fi credentials. Send /confirm_wifi_forget within 60 seconds to confirm.",
+          "Achtung: Das loescht die gespeicherten WLAN-Daten. Sende innerhalb von 60 Sekunden /confirm_wifi_forget zum Bestaetigen.",
+          "Atencion: esto borra los datos Wi-Fi guardados. Envia /confirm_wifi_forget dentro de 60 segundos para confirmar."
+        )
       );
     }
 
     else if (cmd == "/confirm_wifi_forget") {
-      if (
-        wifiForgetConfirmPending &&
-        millis() <= wifiForgetConfirmDeadlineMs
-      ) {
+      if (wifiForgetConfirmPending && millis() <= wifiForgetConfirmDeadlineMs) {
         sendTelegramTextToOne(
           chat_id,
-          "WLAN-Daten werden geloescht. Ich starte danach ins WiFi Setup Portal neu."
+          tr(
+            "Wi-Fi credentials are being deleted. I will restart into the setup portal.",
+            "WLAN-Daten werden geloescht. Ich starte danach ins Wi-Fi Setup Portal neu.",
+            "Los datos Wi-Fi se borraran. Despues reiniciare en el portal de configuracion."
+          )
         );
 
         delay(1000);
@@ -1766,7 +2061,11 @@ void handleNewMessages(int numNewMessages) {
       } else {
         sendTelegramTextToOne(
           chat_id,
-          "Keine gueltige WiFi-Forget-Bestaetigung aktiv. Sende zuerst /wifi forget."
+          tr(
+            "No valid Wi-Fi forget confirmation is active. Send /wifi forget first.",
+            "Keine gueltige Wi-Fi-Forget-Bestaetigung aktiv. Sende zuerst /wifi forget.",
+            "No hay confirmacion activa para borrar Wi-Fi. Envia primero /wifi forget."
+          )
         );
       }
     }
@@ -1775,18 +2074,26 @@ void handleNewMessages(int numNewMessages) {
       handleUsersCommand(chat_id, cmd);
     }
 
-    else if (cmd.startsWith("/location ")) {
+    else if (cmd.startsWith("/location ") || cmd.startsWith("/standort ") || cmd.startsWith("/ubicacion ")) {
       handleLocationCommand(chat_id, cmd);
     }
 
     else {
-      sendTelegramTextToOne(chat_id, "Befehl nicht erkannt. Bitte /help senden.");
+      sendTelegramTextToOne(
+        chat_id,
+        tr(
+          "Command not recognized. Send /help.",
+          "Befehl nicht erkannt. Sende /hilfe oder /help.",
+          "Comando no reconocido. Envia /ayuda o /help."
+        )
+      );
     }
   }
 
   lastProcessedUpdateId = bot->last_message_received;
   saveLastUpdateId();
 }
+
 
 void processTelegramCommands() {
   if (!telegramReady()) return;
@@ -1805,17 +2112,19 @@ void processTelegramCommands() {
 }
 
 // ======================================================
-// Startup behavior by wake cause
+// Startup behavior based on wake cause
 // ======================================================
 void handleWakeStartup() {
   if (wakeCause == ESP_SLEEP_WAKEUP_TIMER) {
     awakeUntilMs = millis() + SCHEDULED_WINDOW_MS;
 
     if (telegramReady()) {
-      sendTelegramTextToAll("Geplantes Online-Fenster gestartet.");
+      sendTelegramTextToAll(
+        tr("Scheduled online window started.", "Geplantes Online-Fenster gestartet.", "Ventana online programada iniciada.")
+      );
       sendStatusToAll();
     } else {
-      Serial.println("Telegram nicht bereit. Geplantes Online-Fenster ohne Telegram.");
+      Serial.println("Telegram not ready. Scheduled online window without Telegram.");
     }
   }
 
@@ -1824,9 +2133,11 @@ void handleWakeStartup() {
     lastMotionTime = millis();
 
     if (telegramReady()) {
-      sendPhotoToAll("Bewegung erkannt. Ich sende ein Foto.");
+      sendPhotoToAll(
+        tr("Motion detected. Sending photo.", "Bewegung erkannt. Ich sende ein Foto.", "Movimiento detectado. Enviando foto.")
+      );
     } else {
-      Serial.println("Telegram nicht bereit. PIR-Wake ohne Foto-Versand.");
+      Serial.println("Telegram not ready. PIR wake without photo delivery.");
     }
   }
 
@@ -1836,28 +2147,37 @@ void handleWakeStartup() {
 
       if (telegramReady()) {
         sendTelegramTextToAll(
-          "Hallo. Ich wurde gerade eingeschaltet und bleibe 5 Minuten wach fuer Einstellungen."
+          tr(
+            "Camera powered on. I will stay awake for 5 minutes for settings.",
+            "Hallo. Ich wurde gerade eingeschaltet und bleibe 5 Minuten wach fuer Einstellungen.",
+            "Camara encendida. Quedare despierta por 5 minutos para ajustes."
+          )
         );
 
         sendStatusToAll();
       } else {
-        Serial.println("Telegram nicht bereit. Boot-Fenster ohne Telegram.");
+        Serial.println("Telegram not ready. Boot window without Telegram.");
       }
     } else {
       awakeUntilMs = 0;
 
       if (telegramReady()) {
         sendTelegramTextToAll(
-          "Kamera gestartet. Schlafmodus ist AUS, ich bleibe dauerhaft online."
+          tr(
+            "Camera started. Sleep mode is OFF, I will stay online.",
+            "Kamera gestartet. Schlafmodus ist AUS, ich bleibe dauerhaft online.",
+            "Camara iniciada. Modo dormir esta desactivado, quedare en linea."
+          )
         );
 
         sendStatusToAll();
       } else {
-        Serial.println("Telegram nicht bereit. Dauerbetrieb ohne Telegram.");
+        Serial.println("Telegram not ready. Continuous mode without Telegram.");
       }
     }
   }
 }
+
 
 // ======================================================
 // Setup / Loop
@@ -1876,7 +2196,7 @@ void setup() {
   initFlashLED();
 
   if (!initCamera()) {
-    Serial.println("Kamera konnte nicht initialisiert werden.");
+    Serial.println("Camera could not be initialized.");
 
     while (true) {
       delay(1000);
@@ -1910,10 +2230,10 @@ void setup() {
   if (wifiOk) {
     syncTimeIfNeeded();
   } else {
-    Serial.println("Keine WLAN-Verbindung verfuegbar.");
+    Serial.println("No Wi-Fi connection available.");
 
     if (sleepEnabled) {
-      Serial.println("Schlafmodus aktiv: gehe ohne lange Wartezeit schlafen.");
+      Serial.println("Sleep mode active: going to sleep without long wait.");
       delay(500);
       enterDeepSleepNow();
     }
@@ -1934,7 +2254,7 @@ void loop() {
     millis() - lastMotionTime > MOTION_COOLDOWN_MS
   ) {
     lastMotionTime = millis();
-    sendPhotoToAll("Bewegung erkannt. Ich sende ein Foto.");
+    sendPhotoToAll(tr("Motion detected. Sending photo.", "Bewegung erkannt. Ich sende ein Foto.", "Movimiento detectado. Enviando foto."));
   }
 
   processSleepLogicTick();
