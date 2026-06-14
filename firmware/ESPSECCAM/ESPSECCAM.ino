@@ -19,7 +19,7 @@
 // Insert the real token locally before flashing.
 // Never commit a real Telegram bot token.
 // ======================================================
-const char* TELEGRAM_BOT_TOKEN = "THIS_IS_YOUR_TELEGRAM_TOKEN";
+const char* TELEGRAM_BOT_TOKEN = "PASTE_YOUR_TELEGRAM_BOT_TOKEN_HERE";
 
 // ======================================================
 // Wi-Fi setup portal
@@ -29,7 +29,7 @@ const char* WIFI_SETUP_AP_NAME = "ESPSECCAM-Setup";
 // Must be at least 8 characters.
 // Public repository version uses a placeholder.
 // Change this locally before real use.
-const char* WIFI_SETUP_AP_PASSWORD = "CHANGE_THIS_PASSWORD";
+const char* WIFI_SETUP_AP_PASSWORD = "CHANGE_ME_SETUP_AP_PASSWORD";
 
 // ======================================================
 // Time zone
