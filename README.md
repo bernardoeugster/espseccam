@@ -163,6 +163,17 @@ The device is designed around active-time reduction. Wi-Fi connection, HTTPS com
 
 For this reason, the firmware normally returns to deep sleep and only wakes for planned online windows or PIR-triggered photo events. The setup portal is kept time-limited and should not open automatically after every motion event.
 
+## Measured Behaviour and Known Limitations
+
+Battery life depends strongly on the operating mode, Wi-Fi connection time, and the number of captured images. In practical testing, the camera typically operated for approximately **two and a half days under light usage**. With frequent image requests or repeated motion-triggered wake-ups, battery life can drop to **less than two days**.
+
+The scheduled wake-up windows, for example at 09:00 and 21:00, currently rely on the ESP32 internal sleep timer. Since the internal timer is not intended as a precise long-term clock, the wake-up time is only approximate. During testing, the largest observed timing drift was approximately **49 minutes**.
+
+This limitation does not affect manual Telegram control or PIR-triggered operation, but scheduled wake windows should currently be understood as approximate availability periods rather than exact times.
+
+Possible future improvements include periodic NTP resynchronization after wake-up, reduced Wi-Fi connection time, more systematic current measurements, and the use of an external RTC module for more accurate long-term scheduling.
+
+
 ## Prototype Notes
 
 This is a practical prototype, not a certified commercial security product. The current design focuses on embedded system integration, low-power behavior, runtime configurability, access control, and mechanical prototyping.
